@@ -24,7 +24,8 @@ The code is done. This guide covers what only you can do: create the free accoun
    ⚠️ Never use the **service_role** / **secret** key. It would give anyone full access.
 4. Set `EMAIL_DOMAIN` to your GitHub Pages address, e.g. `"yourname.github.io"`.
 5. *(Recommended)* Get a free food-search key at **https://fdc.nal.usda.gov/api-key-signup**. It's emailed to you right away. Paste it into `USDA_API_KEY`.
-   `DEMO_KEY` works for testing, but only allows about 10 searches an hour for everyone together.
+   `DEMO_KEY` works for testing, but it only allows about 10 searches an hour from each internet connection.
+   When USDA says no (or finds nothing), the app searches **Open Food Facts** instead. That's a free food database run by volunteers; it needs no key, but its numbers are less reliable.
 
 ## 4. Try it on your computer
 

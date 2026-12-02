@@ -537,47 +537,112 @@
     return out;
   }
 
+  // 1st choice: USDA FoodData Central (best for plain foods like "banana").
+  async function searchUSDA(q, signal) {
+    const types = ["Survey (FNDDS)", "SR Legacy", "Foundation", "Branded"].map(encodeURIComponent).join(",");
+    const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(cfg.USDA_API_KEY || "DEMO_KEY")}` +
+      `&query=${encodeURIComponent(q)}&pageSize=40&dataType=${types}`;
+    // USDA sometimes hiccups, so try twice before giving up
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await fetch(url, { signal });
+        if (res.ok || res.status === 429 || attempt >= 1) break;
+      } catch (ex) {
+        if (ex.name === "AbortError" || attempt >= 1) throw ex;
+      }
+    }
+    if (res.status === 429) throw new Error("limit");
+    if (!res.ok) throw new Error(`USDA error ${res.status}`);
+    const data = await res.json();
+    const foods = (data.foods || [])
+      .map((f) => ({
+        name: prettyName(f.description),
+        brand: f.brandName || f.brandOwner || "",
+        generic: f.dataType !== "Branded",
+        kcal100: kcalPer100(f),
+        portions: portionsFor(f),
+        source: "USDA",
+      }))
+      .filter((f) => f.kcal100 != null);
+    foods.sort((a, b) => Number(b.generic) - Number(a.generic));
+    return foods;
+  }
+
+  // 2nd choice: Open Food Facts (free, no key, millions of packaged foods). Used when USDA
+  // is out of searches, down, or finds nothing.
+  function offBrand(brands) {
+    const b = (Array.isArray(brands) ? brands[0] : String(brands || "").split(",")[0]) || "";
+    const clean = b.replace(/^[a-z]{2}:/i, "").trim();
+    // tags come as slugs like "clover-valley": turn them back into words
+    if (!/^[a-z0-9-]+$/.test(clean)) return clean;
+    return clean.replace(/-s\b/g, "'s").replace(/-/g, " ").replace(/(^|\s)([a-z])/g, (m, sp, c) => sp + c.toUpperCase());
+  }
+
+  async function searchOpenFoodFacts(q, signal) {
+    const url = `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=40&langs=en` +
+      "&fields=product_name,product_name_en,brands,nutriments,serving_size,serving_quantity,serving_quantity_unit";
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw new Error(`Open Food Facts error ${res.status}`);
+    const data = await res.json();
+    const seen = new Set();
+    const foods = [];
+    for (const p of data.hits || []) {
+      const n = p.nutriments || {};
+      const kj = Number(n["energy-kj_100g"]);
+      let kcal = Number(n["energy-kcal_100g"]);
+      if (!(kcal >= 0) && kj >= 0) kcal = kj / 4.184;
+      const name = prettyName(String(p.product_name_en || p.product_name || "").trim());
+      if (!(kcal >= 0 && kcal < 1000) || !name || name === "Food") continue;
+      const brand = offBrand(p.brands);
+      const key = `${name}|${brand}|${Math.round(kcal)}`.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const portions = [];
+      const g = Number(p.serving_quantity);
+      const unit = String(p.serving_quantity_unit || "g").toLowerCase();
+      if (g > 0 && g < 5000 && (unit === "g" || unit === "ml")) {
+        const label = String(p.serving_size || "").trim().toLowerCase();
+        portions.push({ label: !label ? `1 serving (${Math.round(g)} ${unit})` : /\d\s*(g|ml)\b/.test(label) ? label : `${label} (${Math.round(g)} ${unit})`, grams: g });
+      }
+      portions.push({ label: "100 g", grams: 100 });
+      foods.push({ name, brand, generic: false, kcal100: kcal, portions, source: "Open Food Facts" });
+    }
+    // foods whose name has every word you typed come first ("banana" before "banana-brand vinegar")
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const hasAll = (f) => words.every((w) => f.name.toLowerCase().includes(w));
+    return foods.sort((a, b) => Number(hasAll(b)) - Number(hasAll(a)));
+  }
+
   async function searchFood(q) {
     const box = $("food-results");
     if (searchCtl) searchCtl.abort();
     searchCtl = new AbortController();
+    const { signal } = searchCtl;
     box.replaceChildren(h("div", { class: "loading" }, "🐾"));
-    const types = ["Survey (FNDDS)", "SR Legacy", "Foundation", "Branded"].map(encodeURIComponent).join(",");
-    const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(cfg.USDA_API_KEY || "DEMO_KEY")}` +
-      `&query=${encodeURIComponent(q)}&pageSize=40&dataType=${types}`;
+    let foods = [];
+    let usdaError = null;
     try {
-      // USDA sometimes hiccups, so try twice before giving up
-      let res;
-      for (let attempt = 0; ; attempt++) {
-        try {
-          res = await fetch(url, { signal: searchCtl.signal });
-          if (res.ok || res.status === 429 || attempt >= 1) break;
-        } catch (ex) {
-          if (ex.name === "AbortError" || attempt >= 1) throw ex;
-        }
-      }
-      if (res.status === 429) throw new Error("limit");
-      if (!res.ok) throw new Error(`USDA error ${res.status}`);
-      const data = await res.json();
-      const foods = (data.foods || [])
-        .map((f) => ({
-          name: prettyName(f.description),
-          brand: f.brandName || f.brandOwner || "",
-          generic: f.dataType !== "Branded",
-          kcal100: kcalPer100(f),
-          portions: portionsFor(f),
-        }))
-        .filter((f) => f.kcal100 != null);
-      foods.sort((a, b) => Number(b.generic) - Number(a.generic));
-      renderFoodResults(foods.slice(0, 15), q);
+      foods = await searchUSDA(q, signal);
     } catch (ex) {
       if (ex.name === "AbortError") return;
-      box.replaceChildren(h("div", { class: "empty" },
-        h("span", { class: "big-emoji" }, "🙀"),
-        ex.message === "limit"
-          ? "Food search limit reached for now. Add a free USDA key (see SETUP.md) or type calories yourself."
-          : "Food search isn't working right now. You can still type calories yourself."));
+      usdaError = ex;
     }
+    if (!foods.length) {
+      try {
+        foods = await searchOpenFoodFacts(q, signal);
+      } catch (ex) {
+        if (ex.name === "AbortError") return;
+        if (usdaError) {
+          box.replaceChildren(h("div", { class: "empty" },
+            h("span", { class: "big-emoji" }, "🙀"),
+            "Food search isn't working right now. You can still type calories yourself."));
+          return;
+        }
+      }
+    }
+    if (signal.aborted) return;
+    renderFoodResults(foods.slice(0, 15), q);
   }
 
   function renderFoodResults(foods, q) {
@@ -587,7 +652,10 @@
         `No results for “${q}”. Try simpler words, or type calories yourself.`));
       return;
     }
-    box.replaceChildren(...foods.map((f) => {
+    const credit = foods[0].source === "Open Food Facts"
+      ? [h("p", { class: "hint center-text" }, "Results from Open Food Facts (openfoodfacts.org), made by volunteers. Check the calories.")]
+      : [];
+    box.replaceChildren(...credit, ...foods.map((f) => {
       const p = f.portions[0];
       const emoji = foodEmoji(f.name);
       return h("button", { type: "button", class: "result", onclick: () => openFoodSheet(f, emoji) },
@@ -638,7 +706,7 @@
       $("e-amount-label").textContent = isFood ? "Amount (grams)" : "Minutes";
       $("e-amount").value = s.amount;
       $("e-per").textContent = isFood
-        ? `${fmt(s.per * 100)} kcal per 100 g · from USDA, edit if it looks off`
+        ? `${fmt(s.per * 100)} kcal per 100 g · from ${s.source || "USDA"}, edit if it looks off`
         : `about ${s.per} kcal per minute · edit if you know better`;
       $("e-chips").replaceChildren(...s.chips.map((c) => h("button", {
         type: "button", class: "chip", "data-v": c.value,
@@ -666,7 +734,7 @@
 
   function openFoodSheet(f, emoji) {
     openSheet({
-      mode: "add", kind: "food", emoji, fixedEmoji: true, name: f.name,
+      mode: "add", kind: "food", emoji, fixedEmoji: true, name: f.name, source: f.source,
       per: f.kcal100 / 100, amount: Math.round(f.portions[0].grams * 10) / 10,
       chips: f.portions.map((p) => ({ label: p.label, value: p.grams })),
     });
