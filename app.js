@@ -3,6 +3,8 @@
   "use strict";
 
   const { catSVG, PALETTES, STAGES, STAGE_ORDER } = window.FatCat;
+  const API = window.FatCatAPI;
+  const { today, addDays, authMessage } = API;
   const cfg = window.FATCAT_CONFIG || {};
   const $ = (id) => document.getElementById(id);
 
@@ -33,14 +35,6 @@
     return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
   };
 
-  function isoDate(d) {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  }
-  const today = () => isoDate(new Date());
-  function addDays(iso, n) {
-    const [y, m, d] = iso.split("-").map(Number);
-    return isoDate(new Date(y, m - 1, d + n));
-  }
   function dayLabel(iso) {
     if (iso === today()) return "Today";
     if (iso === addDays(today(), -1)) return "Yesterday";
@@ -158,7 +152,7 @@
   }
 
   const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
-  const emailFor = (username) => `${username}@${cfg.EMAIL_DOMAIN || "fatcat.github.io"}`;
+  const db = API.createDataApi(sb, cfg.EMAIL_DOMAIN);
 
   const state = {
     user: null,
@@ -218,20 +212,6 @@
   furPicker($("auth-fur"), authFur, (k) => { authFur = k; renderAuthCat(); });
   $("auth-cat").addEventListener("click", () => boing($("auth-cat")));
 
-  function authMessage(err) {
-    const msg = err?.message || String(err);
-    const code = err?.code || "";
-    if (code === "user_already_exists" || /already (registered|exists)/i.test(msg)) return "That username is taken 😿 Try another one.";
-    if (/invalid login credentials/i.test(msg)) return "Wrong username or password.";
-    if (code === "email_address_invalid" || /email.*invalid|invalid.*email/i.test(msg))
-      return "Login setup problem: change EMAIL_DOMAIN in config.js (see SETUP.md).";
-    if (/database error/i.test(msg)) return "Couldn't create your cat. Did you run supabase-setup.sql in Supabase?";
-    if (/rate limit|too many/i.test(msg)) return "Too many tries. Wait a minute and try again.";
-    if (/signups? not allowed|signup.*disabled/i.test(msg)) return "Sign-ups are turned off in Supabase (Authentication settings).";
-    if (/failed to fetch|network/i.test(msg)) return "Can't reach Supabase. Check your internet and the URL in config.js.";
-    return msg;
-  }
-
   $("auth-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = $("auth-error");
@@ -245,18 +225,12 @@
     btn.disabled = true;
     try {
       if (authMode === "login") {
-        const { error } = await sb.auth.signInWithPassword({ email: emailFor(username), password });
-        if (error) throw error;
+        await db.signIn(username, password);
       } else {
         const cat_name = $("auth-catname").value.trim().slice(0, 20) || "Mochi";
         const target = clampInt($("auth-target").value, 800, 6000, 2000);
-        const { data, error } = await sb.auth.signUp({
-          email: emailFor(username),
-          password,
-          options: { data: { username, cat_name, fur: authFur, target } },
-        });
-        if (error) throw error;
-        if (!data.session) {
+        const session = await db.signUp({ username, password, cat_name, fur: authFur, target });
+        if (!session) {
           err.textContent = "Account made, but Supabase wants email confirmation. Turn off “Confirm email” (see SETUP.md), then log in.";
           return;
         }
@@ -289,29 +263,22 @@
 
   async function startApp(user) {
     state.user = user;
-    const [prof, goal, fr] = await Promise.all([
-      sb.from("profiles").select("id,username,cat_name,fur").eq("id", user.id).maybeSingle(),
-      sb.from("goals").select("target").eq("user_id", user.id).maybeSingle(),
-      sb.from("friends").select("friend_id").order("created_at"),
-    ]);
-    // If any of these failed, don't guess: a made-up target (or empty friends list)
-    // would be shown as real, and Settings could later save the guess over real data.
-    const loadError = prof.error || goal.error || fr.error;
-    if (loadError) {
+    const account = await db.loadAccount(user.id);
+    if (account.error) {
       // Probably a network hiccup: keep the login, just ask them to try again.
       showAuth();
-      $("auth-error").textContent = `Couldn't load your cat (${authMessage(loadError)}). Check your connection and reload the page.`;
+      $("auth-error").textContent = `Couldn't load your cat (${authMessage(account.error)}). Check your connection and reload the page.`;
       return;
     }
-    if (!prof.data) {
+    if (!account.profile) {
       showAuth();
       $("auth-error").textContent = "This account has no cat (it was made before the database was set up). Sign up again with a new username.";
-      await sb.auth.signOut();
+      await db.signOut();
       return;
     }
-    state.me = prof.data;
-    state.target = goal.data?.target ?? 2000;
-    state.friends = (fr.data || []).map((r) => r.friend_id);
+    state.me = account.profile;
+    state.target = account.target;
+    state.friends = account.friends;
     state.diaryDay = today();
     $("auth").hidden = true;
     $("app").hidden = false;
@@ -320,27 +287,17 @@
   }
 
   async function loadWeek() {
-    const t = today();
-    const { data, error } = await sb.from("entries").select("*").gte("day", addDays(t, -6)).lte("day", t);
-    if (error) throw error;
-    state.week = data || [];
+    state.week = await db.loadWeek(today());
   }
 
   async function loadDiary() {
     const day = state.diaryDay;
-    const { data, error } = await sb.from("entries").select("*").eq("day", day).order("created_at");
-    if (error) throw error;
+    const data = await db.loadDiary(day);
     // If the user flipped to another day while this was loading, drop the old answer.
-    if (day === state.diaryDay) state.diary = data || [];
+    if (day === state.diaryDay) state.diary = data;
   }
 
-  async function loadShapes(ids) {
-    const { data, error } = await sb.rpc("cat_shapes", { ids, today: today() });
-    if (error) throw error;
-    const map = {};
-    for (const row of data || []) map[row.id] = row;
-    return map;
-  }
+  const loadShapes = (ids) => db.loadShapes(ids, today());
 
   async function loadAndRender() {
     try {
@@ -505,147 +462,21 @@
 
   let searchCtl = null;
 
-  function prettyName(s) {
-    if (!s) return "Food";
-    const letters = s.replace(/[^a-z]/gi, "");
-    if (letters && letters === letters.toUpperCase()) {
-      return s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
-    }
-    return s;
-  }
-
-  function kcalPer100(food) {
-    const ns = food.foodNutrients || [];
-    const by = (id) => ns.find((n) => n.nutrientId === id && typeof n.value === "number");
-    const k = by(1008) || by(2047) || by(2048);
-    if (k) return k.value;
-    const kj = by(1062);
-    return kj ? kj.value / 4.184 : null;
-  }
-
-  function portionsFor(food) {
-    const out = [];
-    if (food.dataType === "Branded" && food.servingSize && /^(g|grm|ml|mlt)$/i.test(food.servingSizeUnit || "")) {
-      const g = Math.round(food.servingSize);
-      const unit = /^m/i.test(food.servingSizeUnit) ? "ml" : "g";
-      const hh = (food.householdServingFullText || "").trim().toLowerCase();
-      out.push({ label: hh ? `${hh} (${g} ${unit})` : `1 serving (${g} ${unit})`, grams: food.servingSize });
-    }
-    for (const m of food.foodMeasures || []) {
-      if (out.length >= 4) break;
-      if (!(m.gramWeight > 0) || !m.disseminationText || /not specified/i.test(m.disseminationText)) continue;
-      out.push({ label: `${m.disseminationText} (${Math.round(m.gramWeight)} g)`, grams: m.gramWeight });
-    }
-    out.push({ label: "100 g", grams: 100 });
-    return out;
-  }
-
-  // 1st choice: USDA FoodData Central (best for plain foods like "banana").
-  async function searchUSDA(q, signal) {
-    const types = ["Survey (FNDDS)", "SR Legacy", "Foundation", "Branded"].map(encodeURIComponent).join(",");
-    const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(cfg.USDA_API_KEY || "DEMO_KEY")}` +
-      `&query=${encodeURIComponent(q)}&pageSize=40&dataType=${types}`;
-    // USDA sometimes hiccups, so try twice before giving up
-    let res;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        res = await fetch(url, { signal });
-        if (res.ok || res.status === 429 || attempt >= 1) break;
-      } catch (ex) {
-        if (ex.name === "AbortError" || attempt >= 1) throw ex;
-      }
-    }
-    if (res.status === 429) throw new Error("limit");
-    if (!res.ok) throw new Error(`USDA error ${res.status}`);
-    const data = await res.json();
-    const foods = (data.foods || [])
-      .map((f) => ({
-        name: prettyName(f.description),
-        brand: f.brandName || f.brandOwner || "",
-        generic: f.dataType !== "Branded",
-        kcal100: kcalPer100(f),
-        portions: portionsFor(f),
-        source: "USDA",
-      }))
-      .filter((f) => f.kcal100 != null);
-    foods.sort((a, b) => Number(b.generic) - Number(a.generic));
-    return foods;
-  }
-
-  // 2nd choice: Open Food Facts (free, no key, millions of packaged foods). Used when USDA
-  // is out of searches, down, or finds nothing.
-  function offBrand(brands) {
-    const b = (Array.isArray(brands) ? brands[0] : String(brands || "").split(",")[0]) || "";
-    const clean = b.replace(/^[a-z]{2}:/i, "").trim();
-    // tags come as slugs like "clover-valley": turn them back into words
-    if (!/^[a-z0-9-]+$/.test(clean)) return clean;
-    return clean.replace(/-s\b/g, "'s").replace(/-/g, " ").replace(/(^|\s)([a-z])/g, (m, sp, c) => sp + c.toUpperCase());
-  }
-
-  async function searchOpenFoodFacts(q, signal) {
-    const url = `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=40&langs=en` +
-      "&fields=product_name,product_name_en,brands,nutriments,serving_size,serving_quantity,serving_quantity_unit";
-    const res = await fetch(url, { signal });
-    if (!res.ok) throw new Error(`Open Food Facts error ${res.status}`);
-    const data = await res.json();
-    const seen = new Set();
-    const foods = [];
-    for (const p of data.hits || []) {
-      const n = p.nutriments || {};
-      const kj = Number(n["energy-kj_100g"]);
-      let kcal = Number(n["energy-kcal_100g"]);
-      if (!(kcal >= 0) && kj >= 0) kcal = kj / 4.184;
-      const name = prettyName(String(p.product_name_en || p.product_name || "").trim());
-      if (!(kcal >= 0 && kcal < 1000) || !name || name === "Food") continue;
-      const brand = offBrand(p.brands);
-      const key = `${name}|${brand}|${Math.round(kcal)}`.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const portions = [];
-      const g = Number(p.serving_quantity);
-      const unit = String(p.serving_quantity_unit || "g").toLowerCase();
-      if (g > 0 && g < 5000 && (unit === "g" || unit === "ml")) {
-        const label = String(p.serving_size || "").trim().toLowerCase();
-        portions.push({ label: !label ? `1 serving (${Math.round(g)} ${unit})` : /\d\s*(g|ml)\b/.test(label) ? label : `${label} (${Math.round(g)} ${unit})`, grams: g });
-      }
-      portions.push({ label: "100 g", grams: 100 });
-      foods.push({ name, brand, generic: false, kcal100: kcal, portions, source: "Open Food Facts" });
-    }
-    // foods whose name has every word you typed come first ("banana" before "banana-brand vinegar")
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const hasAll = (f) => words.every((w) => f.name.toLowerCase().includes(w));
-    return foods.sort((a, b) => Number(hasAll(b)) - Number(hasAll(a)));
-  }
-
   async function searchFood(q) {
     const box = $("food-results");
     if (searchCtl) searchCtl.abort();
     searchCtl = new AbortController();
     const { signal } = searchCtl;
     box.replaceChildren(h("div", { class: "loading" }, "🐾"));
-    let foods = [];
-    let usdaError = null;
-    try {
-      foods = await searchUSDA(q, signal);
-    } catch (ex) {
-      if (ex.name === "AbortError") return;
-      usdaError = ex;
+    const found = await API.searchFood(q, { signal, apiKey: cfg.USDA_API_KEY });
+    if (!found) return; // a newer search took over
+    if (found.down) {
+      box.replaceChildren(h("div", { class: "empty" },
+        h("span", { class: "big-emoji" }, "🙀"),
+        "Food search isn't working right now. You can still type calories yourself."));
+      return;
     }
-    if (!foods.length) {
-      try {
-        foods = await searchOpenFoodFacts(q, signal);
-      } catch (ex) {
-        if (ex.name === "AbortError") return;
-        if (usdaError) {
-          box.replaceChildren(h("div", { class: "empty" },
-            h("span", { class: "big-emoji" }, "🙀"),
-            "Food search isn't working right now. You can still type calories yourself."));
-          return;
-        }
-      }
-    }
-    if (signal.aborted) return;
-    renderFoodResults(foods.slice(0, 15), q);
+    renderFoodResults(found.foods.slice(0, 15), q);
   }
 
   function renderFoodResults(foods, q) {
@@ -778,14 +609,12 @@
     $("e-save").disabled = true;
     try {
       if (s.mode === "edit") {
-        const { error } = await sb.from("entries").update({ name, calories, day }).eq("id", s.id);
-        if (error) throw error;
+        await db.updateEntry(s.id, { name, calories, day });
         closeSheet();
         toast("✏️ Updated!");
       } else {
         const emoji = $("e-emoji").textContent;
-        const { error } = await sb.from("entries").insert({ kind: s.kind, name, emoji, calories, day });
-        if (error) throw error;
+        await db.addEntry({ kind: s.kind, name, emoji, calories, day });
         closeSheet();
         const cx = window.innerWidth / 2, cy = window.innerHeight * 0.45;
         if (s.kind === "food") {
@@ -851,8 +680,7 @@
 
   async function deleteEntry(e) {
     if (!confirm(`Delete “${e.name}”?`)) return;
-    const { error } = await sb.from("entries").delete().eq("id", e.id);
-    if (error) { toast(`😿 ${error.message}`); return; }
+    try { await db.deleteEntry(e.id); } catch (ex) { toast(`😿 ${ex.message}`); return; }
     toast("🗑️ Deleted");
     await refreshAll();
   }
@@ -907,10 +735,14 @@
     const q = $("friend-q").value.trim().toLowerCase().replace(/^@/, "");
     if (q.length < 2) { box.replaceChildren(h("p", { class: "hint" }, "Type at least 2 letters of their username.")); return; }
     box.replaceChildren(h("div", { class: "loading" }, "🐾"));
-    const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
-    const { data, error } = await sb.from("profiles").select("id,username,cat_name,fur").ilike("username", like).neq("id", state.me.id).limit(10);
+    let data;
+    try {
+      data = await db.searchProfiles(q, state.me.id);
+    } catch (ex) {
+      if (seq === friendSearchSeq) box.replaceChildren(h("p", { class: "form-error" }, ex.message));
+      return;
+    }
     if (seq !== friendSearchSeq) return;
-    if (error) { box.replaceChildren(h("p", { class: "form-error" }, error.message)); return; }
     if (!data.length) {
       box.replaceChildren(h("div", { class: "empty" }, h("span", { class: "big-emoji" }, "🔍"), `No cat owners called “${q}”.`));
       return;
@@ -933,8 +765,7 @@
 
   async function addFriend(p, btn) {
     btn.disabled = true;
-    const { error } = await sb.from("friends").insert({ friend_id: p.id });
-    if (error && error.code !== "23505") { btn.disabled = false; toast(`😿 ${error.message}`); return; }
+    try { await db.addFriend(p.id); } catch (ex) { btn.disabled = false; toast(`😿 ${ex.message}`); return; }
     if (!state.friends.includes(p.id)) state.friends.push(p.id);
     btn.textContent = "Friends ✓";
     btn.className = "btn ghost";
@@ -946,8 +777,7 @@
 
   async function removeFriend(p) {
     if (!confirm(`Remove @${p.username} from your Cat Park?`)) return;
-    const { error } = await sb.from("friends").delete().eq("friend_id", p.id);
-    if (error) { toast(`😿 ${error.message}`); return; }
+    try { await db.removeFriend(p.id); } catch (ex) { toast(`😿 ${ex.message}`); return; }
     state.friends = state.friends.filter((id) => id !== p.id);
     renderPark();
     toast(`👋 Bye, ${p.cat_name}`);
@@ -985,13 +815,13 @@
     const writes = [];
     if (cat_name !== state.me.cat_name || fur !== state.me.fur) {
       writes.push({
-        req: sb.from("profiles").update({ cat_name, fur }).eq("id", state.me.id),
+        run: () => db.updateProfile(state.me.id, { cat_name, fur }),
         apply: () => Object.assign(state.me, { cat_name, fur }),
       });
     }
     if (target !== state.target) {
       writes.push({
-        req: sb.from("goals").update({ target }).eq("user_id", state.me.id),
+        run: () => db.updateTarget(state.me.id, target),
         apply: () => { state.target = target; },
       });
     }
@@ -1003,7 +833,7 @@
     err.textContent = "";
     let results;
     try {
-      results = await Promise.all(writes.map((w) => w.req));
+      results = await Promise.allSettled(writes.map((w) => w.run()));
     } finally {
       settingsSaving = false;
       saveBtn.disabled = false;
@@ -1011,11 +841,11 @@
 
     // Keep state in step with the database: apply every write that went through,
     // even if another one failed.
-    const failed = results.find((r) => r.error)?.error;
-    results.forEach((r, i) => { if (!r.error) writes[i].apply(); });
+    const failed = results.find((r) => r.status === "rejected")?.reason;
+    results.forEach((r, i) => { if (r.status === "fulfilled") writes[i].apply(); });
     if (failed) {
       err.textContent = failed.message;
-      if (results.some((r) => !r.error)) await refreshAll();
+      if (results.some((r) => r.status === "fulfilled")) await refreshAll();
       return;
     }
     $("settings").close();
@@ -1025,6 +855,6 @@
 
   $("s-logout").addEventListener("click", async () => {
     $("settings").close();
-    await sb.auth.signOut();
+    await db.signOut();
   });
 })();

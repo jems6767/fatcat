@@ -1,0 +1,9 @@
+{
+  "name": "fatcat",
+  "private": true,
+  "description": "Tests only. The app itself needs no build step and no packages.",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=api.js \"test/*.test.js\""
+  }
+}

@@ -44,7 +44,7 @@ Open **http://localhost:8000** → **Sign up** → create your account.
 ## 5. Put it online (GitHub Pages, free)
 
 1. On **https://github.com**, click **New repository**. Name it `fatcat`, make it **Public**, and click **Create**.
-2. Click **uploading an existing file**. Drag in `index.html`, `style.css`, `app.js`, `cat.js` and `config.js`, then **Commit changes**.
+2. Click **uploading an existing file**. Drag in `index.html`, `style.css`, `app.js`, `api.js`, `cat.js` and `config.js`, then **Commit changes**.
 3. Open **Settings** → **Pages**. Under "Source", pick **Deploy from a branch**, then branch **main** and folder **/ (root)** → **Save**.
 4. After about a minute, the site is live at **https://yourname.github.io/fatcat/**. Send that link to your friends! 🎉
 
