@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#EFF5FC">
+  <title>FAT CAT</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐱</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Shown when config.js still has placeholder values -->
+  <section id="setup-needed" class="screen center" hidden>
+    <div class="card">
+      <h1 class="logo">FAT<span>🐾</span>CAT</h1>
+      <p>Almost there! Open <b>config.js</b> and paste in your Supabase URL and key.</p>
+      <p class="muted">Step-by-step instructions are in <b>SETUP.md</b>.</p>
+    </div>
+  </section>
+
+  <!-- Log in / sign up -->
+  <section id="auth" class="screen" hidden>
+    <div class="auth-hero">
+      <h1 class="logo big">FAT<span>🐾</span>CAT</h1>
+      <p class="tagline">Eat well, move more, or your cat gets <b>chonky</b>.</p>
+      <div class="auth-cat" id="auth-cat"></div>
+      <ul class="features desktop-only">
+        <li><span>🍔</span>Log meals with a free food database</li>
+        <li><span>🏃</span>Track exercise and your daily calories</li>
+        <li><span>🐾</span>Watch your cat change shape, and visit your friends' cats</li>
+      </ul>
+    </div>
+
+    <div class="card auth-card">
+      <div class="seg" role="tablist">
+        <button type="button" class="seg-btn active" data-auth-tab="login" role="tab">Log in</button>
+        <button type="button" class="seg-btn" data-auth-tab="signup" role="tab">Sign up</button>
+      </div>
+      <p class="auth-hint" id="auth-hint"></p>
+
+      <form id="auth-form" autocomplete="on" novalidate>
+        <label><span id="auth-user-label">Username</span>
+          <input id="auth-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" placeholder="e.g. sam" required>
+        </label>
+        <label><span id="auth-pass-label">Password</span>
+          <input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="6" placeholder="at least 6 characters" required>
+        </label>
+
+        <div id="signup-extra" hidden>
+          <div class="section-label">🐾 Now adopt your cat</div>
+          <label>Your cat's name
+            <input id="auth-catname" maxlength="20" placeholder="e.g. Mochi">
+          </label>
+          <div class="field-label">Pick a fur</div>
+          <div class="fur-picker" id="auth-fur"></div>
+          <label>Daily calorie target
+            <input id="auth-target" type="number" inputmode="numeric" min="800" max="6000" step="50" value="2000">
+          </label>
+          <p class="hint">Not sure? 2000 is a common starting point. You can change it later.</p>
+        </div>
+
+        <p class="form-error" id="auth-error" role="alert"></p>
+        <button class="btn primary wide" id="auth-submit" type="submit">Log in</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- The app -->
+  <section id="app" hidden>
+    <header class="topbar">
+      <h1 class="logo">FAT<span>🐾</span>CAT</h1>
+      <div class="topbar-right">
+        <span class="topbar-user desktop-only" id="topbar-user"></span>
+        <button class="icon-btn" id="open-settings" aria-label="Settings">⚙️</button>
+      </div>
+    </header>
+
+    <main>
+      <!-- HOME -->
+      <div class="view" id="view-home">
+        <h2 class="view-title desktop-only">Dashboard</h2>
+        <div class="card hero">
+          <div class="bubble" id="cat-bubble">...</div>
+          <button class="cat-stage" id="my-cat" aria-label="Pet your cat"></button>
+          <div class="cat-name-row">
+            <span class="cat-name" id="my-cat-name"></span>
+            <span class="badge" id="my-cat-badge"></span>
+          </div>
+          <div class="scale" id="cat-scale"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Today</div>
+          <div class="stats">
+            <div class="stat"><span class="stat-emoji">🍽️</span><b id="t-eaten">0</b><small>eaten</small></div>
+            <div class="stat"><span class="stat-emoji">🔥</span><b id="t-burned">0</b><small>burned</small></div>
+            <div class="stat"><span class="stat-emoji">⚖️</span><b id="t-net">0</b><small>net</small></div>
+            <div class="stat"><span class="stat-emoji">🎯</span><b id="t-target">2000</b><small>target</small></div>
+          </div>
+          <div class="progress"><div class="progress-fill" id="t-bar"></div><div class="progress-goal"></div></div>
+          <p class="progress-text" id="t-left"></p>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Last 7 days <span class="muted small" id="week-avg"></span></div>
+          <div class="week" id="week"></div>
+          <p class="hint">Your cat's shape comes from your average over the days you logged food. Today counts once you reach 75% of your target (purple = still in progress).</p>
+        </div>
+      </div>
+
+      <!-- LOG -->
+      <div class="view" id="view-log" hidden>
+        <h2 class="view-title desktop-only">Log food &amp; exercise</h2>
+        <div class="seg big-seg">
+          <button type="button" class="seg-btn active" data-log-tab="food">🍔 Food</button>
+          <button type="button" class="seg-btn" data-log-tab="exercise">🏃 Exercise</button>
+        </div>
+
+        <div id="log-food" class="card log-col">
+          <div class="card-title desktop-only">🍔 Food</div>
+          <form class="search" id="food-search">
+            <input id="food-q" type="search" placeholder="Search food, e.g. banana, big mac" autocomplete="off">
+            <button class="btn primary" type="submit">Search</button>
+          </form>
+          <div id="food-results" class="results"></div>
+          <button class="btn ghost wide" id="manual-food" type="button">✍️ Type calories myself</button>
+        </div>
+
+        <div id="log-exercise" class="card log-col" hidden>
+          <div class="card-title desktop-only">🏃 Exercise</div>
+          <p class="hint center-text">Pick an activity. Calories are estimates for an average adult — edit them anytime.</p>
+          <div class="ex-grid" id="ex-grid"></div>
+        </div>
+      </div>
+
+      <!-- DIARY -->
+      <div class="view" id="view-diary" hidden>
+        <h2 class="view-title desktop-only">Diary</h2>
+        <div class="day-nav card">
+          <button class="icon-btn" id="day-prev" aria-label="Previous day">◀</button>
+          <div class="day-label"><b id="day-title">Today</b><small id="day-sub"></small></div>
+          <button class="icon-btn" id="day-next" aria-label="Next day">▶</button>
+        </div>
+        <div id="diary-list"></div>
+      </div>
+
+      <!-- CAT PARK -->
+      <div class="view" id="view-park" hidden>
+        <h2 class="view-title desktop-only">Cat Park</h2>
+        <div class="park card">
+          <div class="card-title">🌳 Cat Park</div>
+          <div class="park-grid" id="park-grid"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">🤝 Add a friend</div>
+          <form class="search" id="friend-search">
+            <input id="friend-q" placeholder="Their username" autocapitalize="none" autocomplete="off" spellcheck="false">
+            <button class="btn primary" type="submit">Find</button>
+          </form>
+          <div id="friend-results" class="results"></div>
+        </div>
+      </div>
+    </main>
+
+    <nav class="tabbar">
+      <button class="tab active" data-view="home"><span>🏠</span>Home</button>
+      <button class="tab" data-view="diary"><span>📒</span>Diary</button>
+      <button class="tab tab-add" data-view="log" aria-label="Log food or exercise"><span>＋</span><b class="tab-add-label">Log food / exercise</b></button>
+      <button class="tab" data-view="park"><span>🐾</span>Park</button>
+      <button class="tab" id="tab-settings"><span>😺</span>My cat</button>
+    </nav>
+  </section>
+
+  <!-- Entry sheet: add / edit food or exercise -->
+  <dialog id="sheet" class="sheet">
+    <form id="entry-form" method="dialog" novalidate>
+      <div class="sheet-head">
+        <span class="sheet-emoji" id="e-emoji">🍽️</span>
+        <h2 id="e-title">Add food</h2>
+      </div>
+      <label>Name
+        <input id="e-name" maxlength="120" required>
+      </label>
+      <div id="e-amount-wrap">
+        <label><span id="e-amount-label">Amount (grams)</span>
+          <input id="e-amount" type="number" inputmode="decimal" min="0" step="any">
+        </label>
+        <div class="chips" id="e-chips"></div>
+        <p class="hint" id="e-per"></p>
+      </div>
+      <div class="row2">
+        <label>Calories
+          <input id="e-cal" type="number" inputmode="numeric" min="0" max="20000" required>
+        </label>
+        <label>Day
+          <input id="e-day" type="date" required>
+        </label>
+      </div>
+      <p class="form-error" id="e-error" role="alert"></p>
+      <div class="sheet-actions">
+        <button class="btn ghost" type="button" id="e-cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="e-save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="settings" class="sheet">
+    <form id="settings-form" method="dialog" novalidate>
+      <div class="sheet-head"><span class="sheet-emoji">😺</span><h2>My cat</h2></div>
+      <p class="muted">Logged in as <b id="s-username"></b></p>
+      <label>Cat's name
+        <input id="s-catname" maxlength="20" required>
+      </label>
+      <div class="field-label">Fur</div>
+      <div class="fur-picker" id="s-fur"></div>
+      <label>Daily calorie target <small class="muted">(private)</small>
+        <input id="s-target" type="number" inputmode="numeric" min="800" max="6000" step="50" required>
+      </label>
+      <p class="form-error" id="s-error" role="alert"></p>
+      <div class="sheet-actions">
+        <button class="btn ghost" type="button" id="s-logout">Log out</button>
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="fx" class="fx" aria-hidden="true"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="config.js"></script>
+  <script src="cat.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
