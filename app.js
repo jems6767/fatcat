@@ -689,8 +689,15 @@
     const next = addDays(state.diaryDay, n);
     if (next > today()) return;
     state.diaryDay = next;
-    try { await loadDiary(); } catch (ex) { toast(`😿 ${ex.message}`); }
+    state.diary = []; // never show the old day's entries under the new day's date
+    let failed = null;
+    try { await loadDiary(); } catch (ex) { failed = ex; }
+    if (state.diaryDay !== next) return; // they flipped again; that load will draw the diary
     renderDiary();
+    if (failed) {
+      $("diary-list").replaceChildren(h("div", { class: "card empty" },
+        h("span", { class: "big-emoji" }, "😿"), `Couldn't load this day (${failed.message}). Try again in a moment.`));
+    }
   }
   $("day-prev").addEventListener("click", () => changeDay(-1));
   $("day-next").addEventListener("click", () => changeDay(1));
