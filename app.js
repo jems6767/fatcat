@@ -294,10 +294,13 @@
       sb.from("goals").select("target").eq("user_id", user.id).maybeSingle(),
       sb.from("friends").select("friend_id").order("created_at"),
     ]);
-    if (prof.error) {
+    // If any of these failed, don't guess: a made-up target (or empty friends list)
+    // would be shown as real, and Settings could later save the guess over real data.
+    const loadError = prof.error || goal.error || fr.error;
+    if (loadError) {
       // Probably a network hiccup: keep the login, just ask them to try again.
       showAuth();
-      $("auth-error").textContent = `Couldn't load your cat (${authMessage(prof.error)}). Check your connection and reload the page.`;
+      $("auth-error").textContent = `Couldn't load your cat (${authMessage(loadError)}). Check your connection and reload the page.`;
       return;
     }
     if (!prof.data) {
@@ -965,20 +968,56 @@
     $("settings").showModal();
   }
 
+  let settingsSaving = false;
+  const saveBtn = $("settings-form").querySelector('button[type="submit"]');
+
   $("settings-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (settingsSaving) return;
     const err = $("s-error");
     const cat_name = $("s-catname").value.trim().slice(0, 20);
     const target = Math.round(Number($("s-target").value));
     if (!cat_name) { err.textContent = "Your cat needs a name!"; return; }
     if (!(target >= 800 && target <= 6000)) { err.textContent = "Target should be between 800 and 6,000 kcal."; return; }
-    const [a, b] = await Promise.all([
-      sb.from("profiles").update({ cat_name, fur: settingsFur }).eq("id", state.me.id),
-      sb.from("goals").update({ target }).eq("user_id", state.me.id),
-    ]);
-    if (a.error || b.error) { err.textContent = (a.error || b.error).message; return; }
-    Object.assign(state.me, { cat_name, fur: settingsFur });
-    state.target = target;
+    const fur = settingsFur;
+
+    // Only send what actually changed, so an untouched field is never overwritten.
+    const writes = [];
+    if (cat_name !== state.me.cat_name || fur !== state.me.fur) {
+      writes.push({
+        req: sb.from("profiles").update({ cat_name, fur }).eq("id", state.me.id),
+        apply: () => Object.assign(state.me, { cat_name, fur }),
+      });
+    }
+    if (target !== state.target) {
+      writes.push({
+        req: sb.from("goals").update({ target }).eq("user_id", state.me.id),
+        apply: () => { state.target = target; },
+      });
+    }
+    if (!writes.length) { $("settings").close(); return; }
+
+    // Block double taps (and Enter) while the writes are in flight.
+    settingsSaving = true;
+    saveBtn.disabled = true;
+    err.textContent = "";
+    let results;
+    try {
+      results = await Promise.all(writes.map((w) => w.req));
+    } finally {
+      settingsSaving = false;
+      saveBtn.disabled = false;
+    }
+
+    // Keep state in step with the database: apply every write that went through,
+    // even if another one failed.
+    const failed = results.find((r) => r.error)?.error;
+    results.forEach((r, i) => { if (!r.error) writes[i].apply(); });
+    if (failed) {
+      err.textContent = failed.message;
+      if (results.some((r) => !r.error)) await refreshAll();
+      return;
+    }
     $("settings").close();
     toast("😺 Saved!");
     await refreshAll();
