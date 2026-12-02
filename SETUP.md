@@ -52,6 +52,7 @@ To update the site later, upload the changed files again.
 ## Things to know
 
 - **Friends sign up themselves** with **Sign up**, then add each other by username in the 🐾 **Park** tab.
+- **Everyone's first friend is @chonky**, also known as Lord Chonkington. He's a mascot account whose food log has a 4,200 kcal pizza night every day for the next 10 years, so his cat is always CHONKY. People can remove him with ✕. Re-running `supabase-setup.sql` adds him back for everyone. To log in as him, set a password with the "forgot password" recipe below (`chonky@jems6767.github.io`).
 - **Someone forgot their password?** In Supabase, open **SQL Editor** and run this, changing the new password and the username:
   ```sql
   update auth.users

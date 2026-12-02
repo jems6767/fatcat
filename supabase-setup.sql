@@ -100,6 +100,11 @@ begin
   );
   insert into public.goals (user_id, target)
   values (new.id, coalesce((new.raw_user_meta_data ->> 'target')::int, 2000));
+  -- everyone starts with @chonky (Lord Chonkington) as their first friend
+  insert into public.friends (user_id, friend_id)
+  select new.id, c.id from public.profiles c
+  where c.username = 'chonky' and c.id <> new.id
+  on conflict do nothing;
   return new;
 end;
 $$;
@@ -108,6 +113,14 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- Give people who signed up before @chonky existed him as a friend too.
+insert into public.friends (user_id, friend_id)
+select p.id, c.id
+from public.profiles p
+join public.profiles c on c.username = 'chonky'
+where p.id <> c.id
+on conflict do nothing;
 
 -- ---------- Cat shapes, without revealing anyone's log ---------------
 -- Returns only each cat's size. Rule: average net calories (food - exercise)
