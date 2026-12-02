@@ -154,7 +154,8 @@
     if (!s) return "Food";
     const letters = s.replace(/[^a-z]/gi, "");
     if (letters && letters === letters.toUpperCase()) {
-      return s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+      // Capitalize each word, but not the "s" in "Reese's" (a letter, an apostrophe, then this letter).
+      return s.toLowerCase().replace(/\b[a-z]/g, (c, i, str) => (/[a-z]['’]$/.test(str.slice(Math.max(0, i - 2), i)) ? c : c.toUpperCase()));
     }
     return s;
   }

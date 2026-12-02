@@ -32,6 +32,13 @@ test("prettyName fixes ALL-CAPS names and leaves the rest alone", () => {
   assert.equal(API.prettyName(undefined), "Food");
 });
 
+test("prettyName doesn't capitalize the letter after an apostrophe", () => {
+  assert.equal(API.prettyName("REESE'S PEANUT BUTTER CUPS"), "Reese's Peanut Butter Cups");
+  assert.equal(API.prettyName("KELLOGG’S FROSTED FLAKES"), "Kellogg’s Frosted Flakes");
+  assert.equal(API.prettyName("CAN'T STOP, WON'T STOP"), "Can't Stop, Won't Stop");
+  assert.equal(API.prettyName("'NDUJA"), "'Nduja");
+});
+
 test("kcalPer100 prefers kcal, then the Atwater values, then converts kJ", () => {
   const f = (...ns) => ({ foodNutrients: ns.map(([nutrientId, value]) => ({ nutrientId, value })) });
   assert.equal(API.kcalPer100(f([1008, 89], [2047, 90])), 89);
